@@ -96,6 +96,24 @@ assert(stat.size === result.bytes && stat.size > 1000, '文件已写盘且非空
   console.log('openPdf 缺失处理 OK：报 not-found');
 }
 
+// 划线在 PDF 里也要保留（此前 pdf.js 完全没解析 ==...==，导出后是字面 ==）。
+{
+  const { markdownToHtml } = await import('../lib/pdf.js');
+  const single = markdownToHtml('这段有==重点==的内容。', tmp);
+  assert(single.includes('<mark class="xal-mark">重点</mark>'), '单段划线应渲染为 mark');
+  assert(!single.includes('=='), '渲染后不应残留 ==');
+
+  const withBold = markdownToHtml('==**加粗**和`代码`==', tmp);
+  assert(withBold.includes('<mark class="xal-mark"><strong>加粗</strong>和<code>代码</code></mark>'),
+    '划线圈住粗体时内部格式仍生效');
+
+  const cross = markdownToHtml('==第一段\n\n第二段==', tmp);
+  assert((cross.match(/<mark class="xal-mark/g) || []).length === 2, '跨段落应拆成两个 mark');
+  assert(!cross.includes('=='), '跨段落渲染后不应残留 ==');
+
+  console.log('划线渲染 OK：单段/含格式/跨段都正确，无字面 ==');
+}
+
 await fs.rm(tmp, { recursive: true, force: true });
 
 console.log('\nPDF 导出端到端验证全部通过。');

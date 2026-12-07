@@ -232,6 +232,25 @@
       return /^assets\/[A-Za-z0-9._-]+$/.test(value) ? value.slice(7) : '';
     }
 
+    /**
+     * 把跨段落的 ==...== 拆成每段各自一对标记。
+     * 早期版本可能把一整段跨多段的选区写成单个标记，而 renderInline 是逐段落调用的，
+     * 跨段的标记永远匹配不上，== 就会被当普通文字显示出来。这里做一次容错归一。
+     */
+    function balanceMarks(text) {
+      const source = String(text == null ? '' : text);
+      if (source.indexOf('==') < 0) return source;
+      return source.replace(/==([^=]+)==/g, (whole, body) => {
+        if (!body.includes('\n')) return whole;
+        return body.split('\n').map((line) => {
+          if (!line.trim()) return line;
+          // 标记要放在列表符号、标题井号、引用符号之后，否则列表/标题就解析不出来了。
+          const prefix = (line.match(/^(\s*(?:#{1,6}\s+|>\s?|[-*+]\s+|\d{1,9}[.)]\s+))/) || [''])[0];
+          return prefix + '==' + line.slice(prefix.length) + '==';
+        }).join('\n');
+      });
+    }
+
     function renderInline(text) {
       // 先抽出划线标记（含可选评论），用占位符保护，避免后续转义把它们改掉。
       const marks = [];
@@ -269,7 +288,7 @@
     }
 
     function renderMarkdown(markdown, postId) {
-      const lines = String(markdown || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').split('\n');
+      const lines = balanceMarks(String(markdown || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')).split('\n');
       const blocks = [];
       let index = 0;
 

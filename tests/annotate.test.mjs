@@ -99,5 +99,29 @@ check(result.ok, '忽略 Markdown 标记仍能定位成功');
 saved = splitFrontMatter(await fs.readFile(target, 'utf8')).body;
 check(saved.includes('==**加粗**和`代码`混在里面==') || saved.includes('==加粗和代码混在里面=='), '标记内容被正确包裹，实际: ' + saved.trim());
 
+// 每个标记必须自包含在一行内：跨段落的单个 ==...== 在逐段落渲染时匹配不到，
+// 会原样显示成 "=="（1.0.3 的实际缺陷）。
+{
+  const savedLines = splitFrontMatter(await fs.readFile(target, 'utf8')).body.split('\n');
+  const stray = savedLines.filter((line) => {
+    const open = (line.match(/==/g) || []).length;
+    return open % 2 === 1;
+  });
+  check(stray.length === 0, '每行 == 数量成对，没有跨行标记');
+}
+
+// 段内自带换行时也要按行拆开，不能产生跨行标记。
+await fs.writeFile(target, buildMarkdown({
+  meta: { postId, sourceUrl: 'https://x.com/u/status/' + postId, title: '测试', authorName: '作者', authorUsername: 'u', publishedAt: '2026-11-01T00:00:00.000Z', threadMode: 'full', imageCount: 0 },
+  body: '第一行文字\n第二行文字\n',
+  tags: [],
+  collections: [],
+}), 'utf8');
+result = await service.annotate({ postId, text: '第一行文字\n第二行文字', occurrence: 0, comment: '' });
+check(result.ok, '含换行的选区写入成功');
+saved = splitFrontMatter(await fs.readFile(target, 'utf8')).body;
+check(saved.split('\n').every((line) => (line.match(/==/g) || []).length % 2 === 0), '含换行时不产生跨行标记');
+check(saved.includes('==第一行文字==') && saved.includes('==第二行文字=='), '两行各自被标记包裹');
+
 await fs.rm(base, { recursive: true, force: true });
 console.log('\n划线评论服务层测试全部通过。');

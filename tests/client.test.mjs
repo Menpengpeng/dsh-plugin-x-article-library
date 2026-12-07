@@ -348,4 +348,13 @@ console.log('样式表 OK：', cssText.length, '字符，关键类齐全');
   console.log('跨段划线 OK：选区按段落拆分 + 逐段加标记');
 }
 
+// 跨段标记归一：坏数据里的单个 ==...== 要在渲染时拆成每段一对
+{
+  assert.ok(source.includes('function balanceMarks'), '应有跨段标记归一的处理');
+  assert.ok(source.includes('balanceMarks(String(markdown'), '渲染入口应调用归一');
+  assert.ok(source.includes("line.match(/^(\\s*(?:#{1,6}\\s+|>\\s?|[-*+]\\s+|\\d{1,9}[.)]\\s+))/)"),
+    '标记要避开列表/标题前缀，避免破坏结构');
+  console.log('跨段标记归一 OK：逐行拆开 + 避开列表与标题前缀');
+}
+
 console.log('\n客户端模块测试全部通过。');
