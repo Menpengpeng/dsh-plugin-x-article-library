@@ -339,4 +339,13 @@ console.log('样式表 OK：', cssText.length, '字符，关键类齐全');
   console.log('复制图片 OK：点击图片写入剪贴板 + PNG 兜底 + 键盘可达');
 }
 
+// 跨段落划线：选区按段落拆分，逐段加标记
+{
+  assert.ok(source.includes('function selectionSegments'), '应有选区分段函数');
+  assert.ok(source.includes('BLOCK_TAGS'), '应按块级元素切分');
+  assert.ok(source.includes('segments: sel.segments'), '应把分段传给服务端');
+  assert.ok(source.includes('function textBefore'), '应统计选区前的文字用于消歧');
+  console.log('跨段划线 OK：选区按段落拆分 + 逐段加标记');
+}
+
 console.log('\n客户端模块测试全部通过。');

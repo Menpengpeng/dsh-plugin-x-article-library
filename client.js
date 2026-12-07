@@ -1654,26 +1654,76 @@
 
       // 划线评论：正文里选中文字后浮出工具条。
       // 用「文本 + 第几次出现」定位回 Markdown，避免依赖 DOM 到源码的精确映射。
+      // 跨段落选区要拆成若干段分别定位：源码段落之间隔着 \n\n 和 Markdown 标记，
+      // 整段文本在正文里根本不存在，这也是多行划线此前失效的原因。
+      const BLOCK_TAGS = new Set(['P', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'LI', 'BLOCKQUOTE', 'PRE', 'FIGCAPTION', 'TD', 'TH']);
+
+      // 把选区按块级元素拆成若干段可见文字。
+      function selectionSegments(container, range) {
+        const segments = [];
+        const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
+        let node = walker.nextNode();
+        while (node) {
+          if (range.intersectsNode(node)) {
+            const value = node.nodeValue || '';
+            const start = node === range.startContainer ? range.startOffset : 0;
+            const end = node === range.endContainer ? range.endOffset : value.length;
+            const piece = value.slice(start, end);
+            if (piece) {
+              let block = node.parentElement;
+              while (block && block !== container && !BLOCK_TAGS.has(block.tagName)) block = block.parentElement;
+              const key = block || container;
+              const last = segments[segments.length - 1];
+              if (last && last.block === key) last.text += piece;
+              else segments.push({ block: key, text: piece });
+            }
+          }
+          node = walker.nextNode();
+        }
+        return segments.map((item) => item.text.trim()).filter(Boolean);
+      }
+
+      // 选区起点之前的可见文字，用于判断这是该段文字第几次出现。
+      function textBefore(container, range) {
+        const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT, null);
+        let out = '';
+        let node = walker.nextNode();
+        while (node) {
+          if (node === range.startContainer) {
+            out += (node.nodeValue || '').slice(0, range.startOffset);
+            break;
+          }
+          out += node.nodeValue || '';
+          node = walker.nextNode();
+        }
+        return out;
+      }
+
       function onMarkdownMouseUp(event) {
         const sel = window.getSelection && window.getSelection();
         if (!sel || sel.isCollapsed || !sel.rangeCount) return;
-        const raw = String(sel.toString() || '').trim();
-        if (!raw || raw.length > 400) return;
         const container = mdRef.current;
         if (!container || !container.contains(sel.anchorNode) || !container.contains(sel.focusNode)) return;
-        // 数一下这段正文里相同文字出现几次，判断这是第几次（供服务端消歧）。
-        const bodyText = container.textContent || '';
+        const range = sel.getRangeAt(0);
+        const segments = selectionSegments(container, range);
+        if (!segments.length) return;
+        const raw = segments.join('\n');
+        if (raw.length > 1200) return;
+        // 第一段用「第几次出现」消歧，后续各段由服务端顺次向后查找。
+        const before = textBefore(container, range);
+        const head = segments[0];
         let occurrence = 0;
         let from = 0;
         while (true) {
-          const at = bodyText.indexOf(raw, from);
+          const at = before.indexOf(head, from);
           if (at < 0) break;
-          if (at <= (sel.anchorOffset || 0)) occurrence++;
-          from = at + raw.length;
+          occurrence += 1;
+          from = at + head.length;
         }
-        const rect = sel.getRangeAt(0).getBoundingClientRect();
+        const rect = range.getBoundingClientRect();
         setSelection({
           text: raw,
+          segments,
           occurrence: Math.max(0, occurrence),
           x: rect.left + rect.width / 2,
           y: rect.top,
@@ -1703,6 +1753,7 @@
           await call('annotate', {
             postId: selectedId,
             text: sel.text,
+            segments: sel.segments,
             occurrence: sel.occurrence,
             comment: comment || '',
           });

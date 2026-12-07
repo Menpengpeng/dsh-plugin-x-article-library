@@ -61,5 +61,43 @@ try {
   check(e.code === 'not-found-in-body', '找不到的文字报 not-found-in-body');
 }
 
+// 跨段落划线：客户端把选区拆成 segments，服务端逐段加标记。
+result = await service.annotate({
+  postId,
+  text: '这是第一段\n这是第二段',
+  segments: ['这是第一段', '这是第二段'],
+  occurrence: 0,
+  comment: '',
+});
+check(result.ok, '跨段落划线写入成功');
+saved = splitFrontMatter(await fs.readFile(target, 'utf8')).body;
+check(saved.includes('==这是第一段=='), '第一段出现高亮标记');
+check(saved.includes('==这是第二段=='), '第二段出现高亮标记');
+check(/==这是第一段==[\s\S]*==这是第二段==/.test(saved), '两段标记按原顺序分布');
+
+// 跨段落 + 评论：每段都带同样的评论。
+result = await service.annotate({
+  postId,
+  text: '第一段\n第二段',
+  segments: ['第一段', '第二段'],
+  occurrence: 0,
+  comment: '跨段评论',
+});
+check(result.ok, '跨段落带评论写入成功');
+saved = splitFrontMatter(await fs.readFile(target, 'utf8')).body;
+check((saved.match(/<!--c:/g) || []).length >= 2, '两段都带上了评论注释');
+
+// 源码里夹着 Markdown 标记时也要能命中（DOM 取到的是可见文字）。
+await fs.writeFile(target, buildMarkdown({
+  meta: { postId, sourceUrl: 'https://x.com/u/status/' + postId, title: '测试', authorName: '作者', authorUsername: 'u', publishedAt: '2026-11-01T00:00:00.000Z', threadMode: 'full', imageCount: 0 },
+  body: '这段有**加粗**和`代码`混在里面。\n',
+  tags: [],
+  collections: [],
+}), 'utf8');
+result = await service.annotate({ postId, text: '加粗和代码混在里面', occurrence: 0, comment: '' });
+check(result.ok, '忽略 Markdown 标记仍能定位成功');
+saved = splitFrontMatter(await fs.readFile(target, 'utf8')).body;
+check(saved.includes('==**加粗**和`代码`混在里面==') || saved.includes('==加粗和代码混在里面=='), '标记内容被正确包裹，实际: ' + saved.trim());
+
 await fs.rm(base, { recursive: true, force: true });
 console.log('\n划线评论服务层测试全部通过。');

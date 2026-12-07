@@ -135,6 +135,8 @@ Select a passage in the body and a small toolbar appears:
 - **Highlight**: mark the text with a yellow highlight and underline.
 - **Comment**: type a note; the highlight gains an orange circular badge, and hovering opens a card showing the full comment at a readable font size with wrapping.
 
+**Multi-paragraph selections are supported**: drag from one paragraph into another and it highlights in one go — the selection is split per paragraph, each part gets its own mark, and the reader shows them as continuous highlighting. Selections containing bold or inline code also work: matching is done on the *visible* text, so source markers such as `**` and `` ` `` are skipped and the highlight wraps those formats cleanly instead of landing inside them.
+
 Marks are written directly into that article's `article.md` (`==highlight==` syntax, with comments stored as base64 in an adjacent HTML comment)—no separate file and no dependency on the plugin's index. Copy the Markdown elsewhere and your highlights and comments go with it. When the same text appears multiple times, an occurrence index locates the exact one.
 
 ### Export PDF
