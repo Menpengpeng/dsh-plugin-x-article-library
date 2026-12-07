@@ -326,4 +326,17 @@ console.log('样式表 OK：', cssText.length, '字符，关键类齐全');
   console.log('通知关闭 OK：信息与错误横幅都可手动关闭');
 }
 
+// 复制图片：点击正文图片写入剪贴板
+{
+  assert.ok(source.includes('async function copyImage'), '应有复制图片处理函数');
+  assert.ok(source.includes('navigator.clipboard.write'), '应写入系统剪贴板');
+  assert.ok(source.includes('ClipboardItem'), '应以 ClipboardItem 写入图片');
+  assert.ok(source.includes('data-src'), '图片应带可复制的源地址');
+  assert.ok(source.includes('onMarkdownClick'), '正文应委托点击事件');
+  assert.ok(source.includes('onMarkdownKeyDown'), '应支持键盘回车复制');
+  assert.ok(source.includes('toPngBlob'), '不认识格式应转 PNG 重试');
+  assert.ok(source.includes("t('图片已复制到剪贴板')"), '复制成功应有提示');
+  console.log('复制图片 OK：点击图片写入剪贴板 + PNG 兜底 + 键盘可达');
+}
+
 console.log('\n客户端模块测试全部通过。');

@@ -132,6 +132,12 @@
         '查看 PDF': 'View PDF',
         '用系统程序打开已导出的 PDF': 'Open the exported PDF with the system viewer',
         '关闭提示': 'Dismiss',
+        '复制图片': 'Copy image',
+        '图片已复制到剪贴板': 'Image copied to the clipboard',
+        '复制图片失败：{n}': 'Failed to copy the image: {n}',
+        '取回图片失败（HTTP {n}）': 'Could not load the image (HTTP {n})',
+        '图片转换失败': 'Could not convert the image',
+        '图片加载失败': 'Could not load the image',
         '重试所有失败的下载': 'Retry all failed downloads',
         '重试': 'Retry',
         '（无标题）': '(Untitled)',
@@ -269,14 +275,18 @@
 
       const imageHtml = (alt, src, title) => {
         const name = assetNameFor(src);
+        // figure 带上 data-src 与可聚焦属性：点击（或键盘回车）即可复制图片。
+        const wrap = (url, caption) => '<figure class="xal-figure" data-src="' + escapeHtml(url) + '" tabindex="0" role="button" title="'
+          + escapeHtml(caption || '复制图片') + '"><img src="' + escapeHtml(url) + '" alt="' + escapeHtml(alt)
+          + '" loading="lazy" decoding="async" />' + (caption ? '<figcaption>' + escapeHtml(caption) + '</figcaption>' : '')
+          + '<span class="xal-figure-hint">复制图片</span></figure>';
         if (name && postId) {
           const url = API + '/asset?postId=' + encodeURIComponent(postId) + '&name=' + encodeURIComponent(name);
-          const caption = title || alt;
-          return '<figure class="xal-figure"><img src="' + escapeHtml(url) + '" alt="' + escapeHtml(alt) + '" loading="lazy" decoding="async" />' + (caption ? '<figcaption>' + escapeHtml(caption) + '</figcaption>' : '') + '</figure>';
+          return wrap(url, title || alt);
         }
         const safe = safeHref(src);
         if (!safe || !/^https?:/i.test(safe)) return '';
-        return '<figure class="xal-figure"><img src="' + escapeHtml(safe) + '" alt="' + escapeHtml(alt) + '" loading="lazy" decoding="async" />' + (alt ? '<figcaption>' + escapeHtml(alt) + '</figcaption>' : '') + '</figure>';
+        return wrap(safe, alt);
       };
 
       while (index < lines.length) {
@@ -862,7 +872,11 @@
       '.xal-md pre.xal-code{margin:0 0 14px;padding:12px 14px;border-radius:8px;background:var(--dsw-alias-bg-layer-2);overflow-x:auto;border:1px solid var(--dsw-alias-border-l1)}',
       '.xal-md pre.xal-code code{background:none;padding:0;font-size:.8929em;line-height:1.55}',
       '.xal-md hr{border:0;border-top:1px solid var(--dsw-alias-border-l1);margin:20px 0}',
-      '.xal-md .xal-figure{margin:0 0 16px;text-align:center}',
+      '.xal-md .xal-figure{position:relative;cursor:copy;border-radius:8px;outline:none}',
+      '.xal-md .xal-figure:focus-visible{box-shadow:0 0 0 2px var(--dsw-alias-state-accent-primary)}',
+      '.xal-figure-hint{position:absolute;top:8px;right:8px;padding:3px 8px;border-radius:6px;font-size:11px;'
+        + 'color:#fff;background:rgba(0,0,0,.62);opacity:0;transition:opacity .15s;pointer-events:none}',
+      '.xal-md .xal-figure:hover .xal-figure-hint,.xal-md .xal-figure:focus-visible .xal-figure-hint{opacity:1}',
       '.xal-md .xal-figure img{max-width:100%;height:auto;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-1)}',
       '.xal-md .xal-figure figcaption{font-size:11.5px;color:var(--dsw-alias-label-caption);margin-top:6px}',
       '.xal-md .xal-table-wrap{margin:0 0 14px;overflow-x:auto}',
@@ -1433,6 +1447,72 @@
         } finally {
           setExportingPdf('');
         }
+      }
+
+      // 复制图片到剪贴板：取回字节 -> ClipboardItem。
+      async function copyImage(src) {
+        try {
+          const response = await fetch(src);
+          if (!response.ok) throw new Error(t('取回图片失败（HTTP {n}）', { n: response.status }));
+          const blob = await response.blob();
+          // 剪贴板识别不了 svg 之外的某些类型；统一按实际类型写入。
+          const type = blob.type && blob.type.startsWith('image/') ? blob.type : 'image/png';
+          try {
+            await navigator.clipboard.write([new ClipboardItem({ [type]: blob })]);
+          } catch {
+            // 部分类型（如 webp/svg）系统剪贴板不收，转 PNG 再试一次。
+            const png = await toPngBlob(blob);
+            await navigator.clipboard.write([new ClipboardItem({ 'image/png': png })]);
+          }
+          setNotice(t('图片已复制到剪贴板'));
+        } catch (err) {
+          setError(t('复制图片失败：{n}', { n: err.message }));
+        }
+      }
+
+      // 把任意图片转成 PNG（浏览器剪贴板对格式要求较严）。
+      function toPngBlob(blob) {
+        return new Promise((resolve, reject) => {
+          const url = URL.createObjectURL(blob);
+          const image = new Image();
+          image.onload = () => {
+            try {
+              const canvas = document.createElement('canvas');
+              canvas.width = image.naturalWidth;
+              canvas.height = image.naturalHeight;
+              canvas.getContext('2d').drawImage(image, 0, 0);
+              canvas.toBlob((png) => {
+                URL.revokeObjectURL(url);
+                png ? resolve(png) : reject(new Error(t('图片转换失败')));
+              }, 'image/png');
+            } catch (error) {
+              URL.revokeObjectURL(url);
+              reject(error);
+            }
+          };
+          image.onerror = () => {
+            URL.revokeObjectURL(url);
+            reject(new Error(t('图片加载失败')));
+          };
+          image.src = url;
+        });
+      }
+
+      // 事件委托：正文里的图片统一走这里，点击或回车复制。
+      async function onMarkdownClick(event) {
+        const figure = event.target && event.target.closest && event.target.closest('.xal-figure');
+        if (!figure) return;
+        // 让用户能用鼠标选中文字，不影响原有划词评论。
+        event.preventDefault();
+        await copyImage(figure.getAttribute('data-src'));
+      }
+
+      async function onMarkdownKeyDown(event) {
+        if (event.key !== 'Enter' && event.key !== ' ') return;
+        const figure = event.target && event.target.closest && event.target.closest('.xal-figure');
+        if (!figure) return;
+        event.preventDefault();
+        await copyImage(figure.getAttribute('data-src'));
       }
 
       const filtered = useMemo(() => {
@@ -2027,6 +2107,8 @@
                   className: 'xal-md',
                   ref: mdRef,
                   onMouseUp: onMarkdownMouseUp,
+                  onClick: onMarkdownClick,
+                  onKeyDown: onMarkdownKeyDown,
                   onMouseOver: onMarkdownOver,
                   onMouseOut: onMarkdownOut,
                   dangerouslySetInnerHTML: { __html: renderMarkdown(content.body, content.postId) },
