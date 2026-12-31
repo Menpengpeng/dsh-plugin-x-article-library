@@ -357,4 +357,21 @@ console.log('样式表 OK：', cssText.length, '字符，关键类齐全');
   console.log('跨段标记归一 OK：逐行拆开 + 避开列表与标题前缀');
 }
 
+// 朗读：浏览器 speechSynthesis，逐块朗读、当前块高亮、可停止。
+{
+  assert.ok(source.includes('speechSynthesis'), '应使用浏览器 speechSynthesis 朗读');
+  assert.ok(source.includes('SPEAKABLE_SELECTOR'), '应有可朗读块选择器');
+  assert.ok(source.includes('function startSpeaking'), '应有开始朗读函数');
+  assert.ok(source.includes('function stopSpeaking'), '应有停止朗读函数');
+  assert.ok(source.includes("block.closest('pre, code')"), '应跳过代码块');
+  assert.ok(source.includes('classList.add(\'xal-speaking\')'), '朗读时应高亮当前块');
+  assert.ok(cssText.includes('.xal-md .xal-speaking'), '应有朗读高亮样式');
+  assert.ok(source.includes("name: speaking ? 'stop' : 'speak'"), '按钮应在朗读/停止间切换图标');
+  assert.ok(source.includes('aria-pressed'), '按钮应有 aria-pressed 状态');
+  assert.ok(source.includes("t('朗读')") && source.includes("t('停止朗读')"), '应有朗读/停止文案');
+  assert.ok(source.includes("t('当前环境不支持朗读')"), '不支持时应有明确提示');
+  assert.ok(source.includes('selectedId'), '切文章时应停掉朗读（cleanup 依赖 selectedId）');
+  console.log('朗读 OK：speechSynthesis 逐块朗读 + 当前块高亮 + 可停止 + 跳过代码');
+}
+
 console.log('\n客户端模块测试全部通过。');

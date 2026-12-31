@@ -186,6 +186,11 @@
         '写评论': 'Write a comment',
         '评论内容': 'Comment',
         '写下你的想法…': 'Write your thoughts…',
+        '朗读': 'Read Aloud',
+        '停止朗读': 'Stop Reading',
+        '朗读这篇文章': 'Read this article aloud',
+        '当前环境不支持朗读': 'Speech synthesis is not available in this environment',
+        '朗读时逐段高亮当前段落': 'Highlights each block while reading aloud',
       },
     };
     let currentLang = 'zh';
@@ -509,6 +514,10 @@
       eye: 'M2.2 12S5.8 5.6 12 5.6 21.8 12 21.8 12 18.2 18.4 12 18.4 2.2 12 2.2 12zM12 9.2a2.8 2.8 0 100 5.6 2.8 2.8 0 000-5.6z',
       // 阅读模式：一本翻开的书。
       book: 'M12 6.4C9.8 5 7.2 4.8 4.4 5.6v12c2.8-.8 5.4-.6 7.6.8 2.2-1.4 4.8-1.6 7.6-.8v-12C16.8 4.8 14.2 5 12 6.4zM12 6.4v12',
+      // 朗读：带声波的喇叭。
+      speak: 'M4.2 9.6h3.2l4.4-4v12.8l-4.4-4H4.2zM17.4 8.6a4.6 4.6 0 0 1 0 6.8M19.8 6.2a8 8 0 0 1 0 11.6',
+      // 停止朗读：实心方块。
+      stop: 'M7.5 7.5h9v9h-9z',
     };
 
     /** 渲染一个线性图标。size 默认 14。 */
@@ -871,6 +880,8 @@
       // 评论徽章：明显的小圆标，悬浮/点击显示完整评论。
       '.xal-md mark.xal-mark.has-comment{border-bottom-style:dashed}',
       '.xal-md .xal-mark-note{display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-left:3px;border-radius:50%;background:var(--dsw-alias-state-warn-primary);font-size:10px;line-height:1;vertical-align:middle;box-shadow:0 1px 3px rgba(0,0,0,.25)}',
+      // 朗读：当前朗读块淡色底高亮，与划线（黄色下边框）区分开。
+      '.xal-md .xal-speaking{background:color-mix(in srgb,var(--dsw-alias-state-accent-primary) 14%,transparent);border-radius:4px;transition:background .18s ease}',
       // 选中文字后浮出的划线/评论工具条。
       '.xal-selbar{position:fixed;z-index:90;transform:translateX(-50%);display:flex;gap:5px;align-items:center;padding:5px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);box-shadow:0 8px 24px rgba(0,0,0,.3)}',
       // 评论悬浮卡片：正常字号、自动换行、可读的最大宽度。
@@ -1328,6 +1339,9 @@
       const innerRef = useRef(null);
       // 每篇文章只自动定位一次，避免进度上报/尺寸变化反复把视图拉回红线。
       const autoScrolledRef = useRef('');
+      // 朗读：是否正在朗读；当前块索引与块列表放在 ref 里，避免语音回调闭包读到过期值。
+      const [speaking, setSpeaking] = useState(false);
+      const speakRef = useRef({ cancel: false, index: 0, blocks: [] });
 
       const load = useCallback(async () => {
         try {
@@ -1577,6 +1591,106 @@
         const first = articles.find((item) => item.downloadStatus === 'ready');
         if (first) openArticle(first.postId);
       }, [state, articles, selectedId, openArticle]);
+
+      // ===== 朗读 =====
+      // 用浏览器内置 speechSynthesis，无需后端或 key。逐块朗读正文，
+      // 跳过图片/代码块，朗读时高亮当前块并滚动跟随，可随时停止。
+      const SPEAKABLE_SELECTOR = 'p, h1, h2, h3, h4, h5, h6, li, blockquote, td, th, figcaption';
+
+      function speakSupported() {
+        return typeof window !== 'undefined' && 'speechSynthesis' in window;
+      }
+
+      // 把语音对象可能把 pitch/rate 带成 null 的怪癖屏蔽掉，只设语言。
+      function plainUtterance(text) {
+        const u = new SpeechSynthesisUtterance(text);
+        u.lang = document.documentElement.lang || 'zh-CN';
+        return u;
+      }
+
+      // 高亮某个块：先清掉旧的，再把当前块加上 class；-1 表示全部清掉。
+      function highlightBlock(index) {
+        const root = mdRef.current;
+        if (!root) return;
+        root.querySelectorAll('.xal-speaking').forEach((node) => node.classList.remove('xal-speaking'));
+        if (index >= 0) {
+          const target = root.querySelectorAll(SPEAKABLE_SELECTOR)[index];
+          if (target) target.classList.add('xal-speaking');
+        }
+      }
+
+      // 朗读一个块，结束后自动读下一个；块很长时浏览器会分段读。
+      function speakBlock(index) {
+        const state = speakRef.current;
+        if (state.cancel || !speakSupported()) return;
+        if (index >= state.blocks.length) {
+          setSpeaking(false);
+          highlightBlock(-1);
+          speakRef.current = { cancel: false, index: 0, blocks: [] };
+          return;
+        }
+        state.index = index;
+        highlightBlock(index);
+        const block = state.blocks[index];
+        if (block.scrollIntoView) block.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        const text = (block.innerText || block.textContent || '').trim();
+        if (!text) {
+          speakBlock(index + 1);
+          return;
+        }
+        const utterance = plainUtterance(text);
+        utterance.onend = () => { if (!speakRef.current.cancel) speakBlock(index + 1); };
+        utterance.onerror = () => { if (!speakRef.current.cancel) speakBlock(index + 1); };
+        window.speechSynthesis.speak(utterance);
+      }
+
+      function stopSpeaking() {
+        speakRef.current.cancel = true;
+        speakRef.current.blocks = [];
+        speakRef.current.index = 0;
+        if (speakSupported()) window.speechSynthesis.cancel();
+        setSpeaking(false);
+        highlightBlock(-1);
+      }
+
+      function startSpeaking() {
+        const root = mdRef.current;
+        if (!root || !speakSupported()) {
+          setError(t('当前环境不支持朗读'));
+          return;
+        }
+        const blocks = [...root.querySelectorAll(SPEAKABLE_SELECTOR)]
+          .filter((block) => {
+            if (block.closest('pre, code')) return false; // 代码块不朗读
+            return (block.innerText || block.textContent || '').trim().length > 0;
+          });
+        if (!blocks.length) {
+          setError(t('这篇文章还没有可读内容'));
+          return;
+        }
+        speakRef.current = { cancel: false, index: 0, blocks };
+        setSpeaking(true);
+        // 从当前视口顶部附近的块开始，而不是每次都从文章头开始。
+        let start = 0;
+        const reader = readerRef.current;
+        if (reader) {
+          const readerTop = reader.getBoundingClientRect().top;
+          for (let i = 0; i < blocks.length; i += 1) {
+            if (blocks[i].getBoundingClientRect().top >= readerTop - 20) { start = i; break; }
+          }
+        }
+        speakBlock(start);
+      }
+
+      // 切文章或卸载时停掉朗读，避免声音串到下一篇。
+      useEffect(() => {
+        return () => {
+          if (speakSupported()) {
+            window.speechSynthesis.cancel();
+            setSpeaking(false);
+          }
+        };
+      }, [selectedId]);
 
       useEffect(() => {
         if (readerRef.current) readerRef.current.scrollTop = 0;
@@ -2135,6 +2249,13 @@
                     'div',
                     { className: 'xal-tools', style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
                     h('button', { className: 'xal-btn primary', onClick: () => setFocus(true), title: t('进入阅读模式（Esc 退出）') }, h(Glyph, { name: 'book' }), h('span', null, t('阅读模式'))),
+                    h('button', {
+                      className: 'xal-btn' + (speaking ? ' primary' : ''),
+                      onClick: speaking ? stopSpeaking : startSpeaking,
+                      title: speaking ? t('停止朗读') : t('朗读这篇文章'),
+                      'aria-label': speaking ? t('停止朗读') : t('朗读'),
+                      'aria-pressed': speaking,
+                    }, h(Glyph, { name: speaking ? 'stop' : 'speak' }), h('span', null, speaking ? t('停止朗读') : t('朗读'))),
                     h('button', { className: 'xal-btn', onClick: () => setAiOpen(true), title: t('用 AI 总结这篇文章，可继续追问') }, h(Glyph, { name: 'spark' }), h('span', null, t('问 AI'))),
                     h('button', { className: 'xal-btn', onClick: () => toggleStar(selected), title: selected.starred ? t('取消收藏') : t('收藏按钮') },
                       h(Glyph, { name: 'star' }),
